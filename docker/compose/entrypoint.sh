@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+OTB_HOME=/data/opentenbase
+OTB_INSTANCE_NAME="${OTB_INSTANCE_NAME:-opentenbase}"
+OTB_PORT="${OTB_PORT:-11000}"
+OTB_VERSION="${OTB_VERSION:-5.0}"
+OTB_SSH_PASSWORD="${OTB_SSH_PASSWORD:-opentenbase}"
+OTB_PACKAGE="/opt/opentenbase-${OTB_VERSION}-i.x86_64.tar.gz"
+OTB_INSTALL_HOME="${OTB_HOME}/install/opentenbase/${OTB_VERSION}"
+OTB_DATA_HOME="${OTB_HOME}/run/instance/${OTB_INSTANCE_NAME}/dn0001/data"
+
+export PATH="/opt/opentenbase/bin:${PATH}"
+export LD_LIBRARY_PATH="/opt/opentenbase/lib:${LD_LIBRARY_PATH:-}"
+
+log() {
+    printf '[OpenTenBase] %s\n' "$*"
+}
+
+require_package() {
+    if [[ ! -f "${OTB_PACKAGE}" ]]; then
+        log "Package not found: ${OTB_PACKAGE}"
+        exit 1
+    fi
+}
+
+prepare_directories() {
+    mkdir -p "${OTB_HOME}/install" "${OTB_HOME}/run" /run/sshd
+    chown opentenbase:opentenbase "${OTB_HOME}" "${OTB_HOME}/install" "${OTB_HOME}/run"
+}
+
+prepare_ssh() {
+    local ssh_dir="${OTB_HOME}/.ssh"
+
+    mkdir -p "${ssh_dir}"
+    if [[ ! -f "${ssh_dir}/id_rsa" ]]; then
+        ssh-keygen -q -t rsa -b 4096 -N '' -f "${ssh_dir}/id_rsa"
+    fi
+    touch "${ssh_dir}/authorized_keys"
+    if ! grep -qF "$(cat "${ssh_dir}/id_rsa.pub")" "${ssh_dir}/authorized_keys"; then
+        cat "${ssh_dir}/id_rsa.pub" >> "${ssh_dir}/authorized_keys"
+    fi
+
+    chmod 0700 "${ssh_dir}"
+    chmod 0600 "${ssh_dir}/authorized_keys" "${ssh_dir}/id_rsa"
+    chown -R opentenbase:opentenbase "${ssh_dir}"
+
+    echo "opentenbase:${OTB_SSH_PASSWORD}" | chpasswd
+    ssh-keygen -A
+    /usr/sbin/sshd
+}
+
+write_config() {
+    cat > "${OTB_HOME}/config.ini" <<EOF
+[instance]
+name=${OTB_INSTANCE_NAME}
+type=centralized
+package=${OTB_PACKAGE}
+
+[datanodes]
+master=127.0.0.1
+nodes-per-server=1
+conf=${OTB_HOME}/postgres.conf
+
+[server]
+ssh-user=opentenbase
+ssh-password=${OTB_SSH_PASSWORD}
+ssh-port=22
+
+[log]
+level=INFO
+EOF
+
+    touch "${OTB_HOME}/postgres.conf"
+    chown opentenbase:opentenbase "${OTB_HOME}/config.ini" "${OTB_HOME}/postgres.conf"
+}
+
+install_cluster() {
+    if [[ -f "${OTB_DATA_HOME}/PG_VERSION" ]]; then
+        log "Existing cluster found, skipping installation"
+        return
+    fi
+
+    log "Initializing the centralized cluster (this only happens on first start)"
+    rm -rf "${OTB_HOME}/install/opentenbase/${OTB_VERSION}"
+    su opentenbase -s /bin/bash -c \
+        "cd '${OTB_HOME}' && /opt/opentenbase/bin/opentenbase_ctl install -c '${OTB_HOME}/config.ini'"
+
+    if [[ ! -x "${OTB_INSTALL_HOME}/bin/pg_ctl" ]]; then
+        log "Cluster installation did not produce ${OTB_INSTALL_HOME}/bin/pg_ctl"
+        exit 1
+    fi
+}
+
+start_cluster() {
+    if "${OTB_INSTALL_HOME}/bin/pg_isready" -q -h 127.0.0.1 -p "${OTB_PORT}" -U opentenbase -d postgres; then
+        log "OpenTenBase is already running"
+        return
+    fi
+
+    log "Starting OpenTenBase"
+    su opentenbase -s /bin/bash -c \
+        "cd '${OTB_HOME}' && '${OTB_INSTALL_HOME}/bin/opentenbase_ctl' start -c '${OTB_HOME}/config.ini'"
+}
+
+wait_for_database() {
+    local attempt
+
+    for attempt in $(seq 1 90); do
+        if "${OTB_INSTALL_HOME}/bin/pg_isready" -q -h 127.0.0.1 -p "${OTB_PORT}" -U opentenbase -d postgres; then
+            log "OpenTenBase is ready on port ${OTB_PORT}"
+            return
+        fi
+        sleep 2
+    done
+
+    log "OpenTenBase did not become ready within 180 seconds"
+    tail -n 100 "${OTB_DATA_HOME}/pg_ctl_start.log" 2>/dev/null || true
+    find "${OTB_DATA_HOME}/pg_log" -type f -name '*.csv' -print -exec tail -n 40 {} \; 2>/dev/null || true
+    exit 1
+}
+
+ensure_demo_database() {
+    local exists
+
+    exists="$("${OTB_INSTALL_HOME}/bin/psql" -X -h 127.0.0.1 -p "${OTB_PORT}" -U opentenbase -d postgres \
+        -tAc "SELECT 1 FROM pg_database WHERE datname = 'demo'")"
+    if [[ "${exists}" != "1" ]]; then
+        log "Creating demo database"
+        "${OTB_INSTALL_HOME}/bin/psql" -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "${OTB_PORT}" \
+            -U opentenbase -d postgres -c "CREATE DATABASE demo"
+    fi
+}
+
+run_init_scripts() {
+    local marker="${OTB_HOME}/run/.init-scripts-complete"
+    local script
+    local scripts=()
+
+    if [[ -f "${marker}" ]]; then
+        return
+    fi
+
+    ensure_demo_database
+    shopt -s nullglob
+    scripts=(/docker-entrypoint-initdb.d/*.sql)
+    for script in "${scripts[@]}"; do
+        log "Applying ${script}"
+        "${OTB_INSTALL_HOME}/bin/psql" -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "${OTB_PORT}" \
+            -U opentenbase -d demo -f "${script}"
+    done
+
+    touch "${marker}"
+    chown opentenbase:opentenbase "${marker}"
+}
+
+shutdown() {
+    trap - TERM INT
+    log "Stopping OpenTenBase"
+    su opentenbase -s /bin/bash -c \
+        "'${OTB_INSTALL_HOME}/bin/opentenbase_ctl' stop -c '${OTB_HOME}/config.ini'" || true
+    pkill -x sshd || true
+    exit 0
+}
+
+monitor() {
+    trap shutdown TERM INT
+
+    log "Connection example:"
+    log "  psql -h 127.0.0.1 -p ${OTB_PORT} -U opentenbase -d demo"
+    log "  docker compose exec opentenbase psql -h 127.0.0.1 -p ${OTB_PORT} -U opentenbase -d demo"
+
+    while true; do
+        sleep 30
+        if ! "${OTB_INSTALL_HOME}/bin/pg_isready" -q -h 127.0.0.1 -p "${OTB_PORT}" -U opentenbase -d postgres; then
+            log "OpenTenBase is no longer accepting connections"
+            exit 1
+        fi
+    done
+}
+
+require_package
+prepare_directories
+prepare_ssh
+write_config
+install_cluster
+start_cluster
+wait_for_database
+run_init_scripts
+monitor
