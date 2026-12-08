@@ -42,6 +42,7 @@ require_commands() {
 }
 
 prepare_directories() {
+    rm -f /run/nologin /var/run/nologin
     mkdir -p "${OTB_HOME}/install" "${OTB_HOME}/run" /run/sshd
     chown opentenbase:opentenbase "${OTB_HOME}" "${OTB_HOME}/install" "${OTB_HOME}/run"
 }
@@ -50,6 +51,13 @@ prepare_ssh() {
     local ssh_dir="${OTB_HOME}/.ssh"
 
     mkdir -p "${ssh_dir}"
+    cat > "${ssh_dir}/config" <<EOF
+Host *
+    StrictHostKeyChecking no
+    UserKnownHostsFile /dev/null
+    GSSAPIAuthentication no
+    LogLevel ERROR
+EOF
     if [[ ! -f "${ssh_dir}/id_rsa" ]]; then
         ssh-keygen -q -t rsa -b 4096 -N '' -f "${ssh_dir}/id_rsa"
     fi
@@ -59,7 +67,7 @@ prepare_ssh() {
     fi
 
     chmod 0700 "${ssh_dir}"
-    chmod 0600 "${ssh_dir}/authorized_keys" "${ssh_dir}/id_rsa"
+    chmod 0600 "${ssh_dir}/authorized_keys" "${ssh_dir}/config" "${ssh_dir}/id_rsa"
     chown -R opentenbase:opentenbase "${ssh_dir}"
 
     echo "opentenbase:${OTB_SSH_PASSWORD}" | chpasswd

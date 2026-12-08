@@ -47,11 +47,11 @@ RUN mkdir -p /data \
     && ssh-keygen -A \
     && ssh-keygen -q -t rsa -b 4096 -N '' -f /data/opentenbase/.ssh/id_rsa \
     && cat /data/opentenbase/.ssh/id_rsa.pub >> /data/opentenbase/.ssh/authorized_keys \
-    && printf 'Host *\n    StrictHostKeyChecking no\n    UserKnownHostsFile /dev/null\n    LogLevel ERROR\n' > /data/opentenbase/.ssh/config \
+    && printf 'Host *\n    StrictHostKeyChecking no\n    UserKnownHostsFile /dev/null\n    GSSAPIAuthentication no\n    LogLevel ERROR\n' > /data/opentenbase/.ssh/config \
     && chmod 0700 /data/opentenbase/.ssh \
     && chmod 0600 /data/opentenbase/.ssh/authorized_keys /data/opentenbase/.ssh/id_rsa /data/opentenbase/.ssh/config \
     && chown -R opentenbase:opentenbase /data/opentenbase \
-    && printf '\nPasswordAuthentication yes\nPubkeyAuthentication yes\nPermitRootLogin no\n' >> /etc/ssh/sshd_config
+    && printf '\nPasswordAuthentication yes\nPubkeyAuthentication yes\nPermitRootLogin no\nGSSAPIAuthentication no\nUseDNS no\n' >> /etc/ssh/sshd_config
 
 RUN set -eux; \
     curl -fL --retry 3 --retry-delay 5 -o /tmp/opentenbase.rpm "${OPENTENBASE_RPM_URL}"; \
