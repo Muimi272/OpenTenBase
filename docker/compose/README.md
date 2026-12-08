@@ -7,6 +7,10 @@ centralized instance automatically.
 > This environment is intended for local development and evaluation. It is not a
 > highly available or production deployment.
 
+The environment runs one container with one DN node. Centralized mode does not
+start a separate GTM or coordinator, and all processes run on `127.0.0.1`, so it
+does not require multiple machines or a multi-node runner.
+
 ## Prerequisites
 
 - Docker Engine with Docker Compose v2
@@ -103,12 +107,25 @@ creates the package archive expected by `opentenbase_ctl`. At container start,
 
 1. starts a local SSH server required by `opentenbase_ctl`;
 2. writes a centralized single-node `config.ini`;
-3. runs `opentenbase_ctl install` only when no existing data directory is found;
+3. runs `opentenbase_ctl install` and records success only after the command
+   returns;
 4. starts the node and waits for `pg_isready`;
-5. creates the `demo` database and applies `initdb/*.sql`.
+5. creates the `demo` database, applies `initdb/*.sql`, and then marks the
+   instance ready.
 
 The `otb-run` volume keeps cluster data, while `otb-install` keeps the extracted
 runtime. `docker compose down` preserves both volumes.
+
+The health check requires both the readiness marker and a successful
+`pg_isready` call, so `healthy` means initialization scripts have completed.
+If `opentenbase_ctl install` fails, the entrypoint removes the partial
+installation and exits instead of restarting with an invalid cluster.
+
+The official v5.0 `opentenbase_ctl` still writes two legacy centralized-mode
+GUCs that its own v5.0 server does not recognize. `scp-wrapper.sh` adapts the
+generated `postgresql.conf.user` to the supported `is_centralized_mode` setting
+before it is transferred during installation. It does not replace any database
+binary or affect distributed deployments.
 
 ## Troubleshooting
 

@@ -5,6 +5,9 @@ OpenTenBase `v5.0` x86_64 RPM，容器首次启动时会自动初始化一个集
 
 > 本环境面向本地开发与功能体验，不适用于高可用或生产部署。
 
+该环境只有一个容器和一个 DN 节点。集中式模式不会启动独立的 GTM 或协调节点，
+所有进程都运行在 `127.0.0.1`，因此不需要多台机器，也不要求多节点测试环境。
+
 ## 环境要求
 
 - Docker Engine 与 Docker Compose v2
@@ -99,12 +102,21 @@ cp .env.example .env
 
 1. 启动 `opentenbase_ctl` 所需的本地 SSH 服务；
 2. 生成集中式单节点 `config.ini`；
-3. 仅在不存在数据目录时执行 `opentenbase_ctl install`；
+3. 执行 `opentenbase_ctl install`，仅在命令成功返回后记录安装完成；
 4. 启动节点并等待 `pg_isready`；
-5. 创建 `demo` 数据库并执行 `initdb/*.sql`。
+5. 创建 `demo` 数据库，执行 `initdb/*.sql`，然后标记实例就绪。
 
 `otb-run` 数据卷保存集群数据，`otb-install` 数据卷保存解压后的运行环境。
 `docker compose down` 会保留这两个数据卷。
+
+健康检查同时要求就绪标记存在且 `pg_isready` 成功，因此状态变为 `healthy`
+表示初始化脚本已经执行完毕。如果 `opentenbase_ctl install` 失败，入口脚本会
+清理半成品目录并退出，不会带着无效集群反复重启。
+
+官方 v5.0 的 `opentenbase_ctl` 仍会写入两个旧版集中式 GUC，而 v5.0 服务端
+并不识别它们。`scp-wrapper.sh` 只会在安装期间改写工具生成的
+`postgresql.conf.user`，将其转换为受支持的 `is_centralized_mode` 配置；不会
+替换数据库二进制，也不影响分布式部署。
 
 ## 常见问题
 

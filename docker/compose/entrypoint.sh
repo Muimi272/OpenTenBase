@@ -9,6 +9,7 @@ OTB_SSH_PASSWORD="${OTB_SSH_PASSWORD:-opentenbase}"
 OTB_PACKAGE="/opt/opentenbase-${OTB_VERSION}-i.x86_64.tar.gz"
 OTB_INSTALL_HOME="${OTB_HOME}/install/opentenbase/${OTB_VERSION}"
 OTB_DATA_HOME="${OTB_HOME}/run/instance/${OTB_INSTANCE_NAME}/dn0001/data"
+OTB_INSTALLED_MARKER="${OTB_HOME}/run/.installed"
 OTB_INITIALIZED_MARKER="${OTB_HOME}/run/.initialized"
 OTB_INSTALL_LOG="${OTB_HOME}/run/install.log"
 
@@ -134,17 +135,26 @@ mark_initialized() {
     chown opentenbase:opentenbase "${OTB_INITIALIZED_MARKER}"
 }
 
+mark_installed() {
+    touch "${OTB_INSTALLED_MARKER}"
+    chown opentenbase:opentenbase "${OTB_INSTALLED_MARKER}"
+}
+
 install_cluster() {
     local install_status=0
 
-    if [[ -f "${OTB_INITIALIZED_MARKER}" && -f "${OTB_DATA_HOME}/PG_VERSION" ]]; then
+    if [[ -f "${OTB_INSTALLED_MARKER}" && -f "${OTB_DATA_HOME}/PG_VERSION" && -x "${OTB_INSTALL_HOME}/bin/pg_ctl" ]]; then
         log "Existing cluster found, skipping installation"
         return
     fi
 
-    rm -f "${OTB_INITIALIZED_MARKER}"
+    if [[ -e "${OTB_DATA_HOME}" || -e "${OTB_INSTALL_HOME}" ]]; then
+        log "Incomplete previous installation detected, resetting it"
+    fi
+
+    rm -f "${OTB_INSTALLED_MARKER}" "${OTB_INITIALIZED_MARKER}" "${OTB_HOME}/run/.init-scripts-complete"
+    rm -rf "${OTB_INSTALL_HOME}" "${OTB_HOME}/run/instance/${OTB_INSTANCE_NAME}"
     log "Initializing the centralized cluster (this only happens on first start)"
-    rm -rf "${OTB_HOME}/install/opentenbase/${OTB_VERSION}"
     timeout 10m su opentenbase -s /bin/bash -c \
         "cd '${OTB_HOME}' && env LD_LIBRARY_PATH='${OTB_LD_LIBRARY_PATH}' /opt/opentenbase/bin/opentenbase_ctl install -c '${OTB_HOME}/config.ini'" \
         2>&1 | tee "${OTB_INSTALL_LOG}" || install_status=$?
@@ -158,6 +168,7 @@ install_cluster() {
         exit 1
     fi
 
+    mark_installed
     log "Cluster installation completed"
 }
 
@@ -207,6 +218,7 @@ run_init_scripts() {
     local scripts=()
 
     if [[ -f "${marker}" ]]; then
+        mark_initialized
         return
     fi
 

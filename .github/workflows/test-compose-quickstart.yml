@@ -55,15 +55,17 @@ jobs:
           docker compose -f "$COMPOSE_FILE" exec -T opentenbase \
             psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 11000 -U opentenbase -d demo \
             -c "SELECT version();" \
+            -c "SHOW is_centralized_mode;" \
             -c "SELECT * FROM quickstart_items ORDER BY id;" \
-            -c "CREATE TABLE compose_smoke_test (id integer PRIMARY KEY, value text);" \
-            -c "INSERT INTO compose_smoke_test VALUES (1, 'ok');" \
+            -c "CREATE TABLE compose_smoke_test (id bigserial PRIMARY KEY, value text);" \
+            -c "INSERT INTO compose_smoke_test (value) VALUES ('ok');" \
             -c "SELECT * FROM compose_smoke_test;" \
             -c "DROP TABLE compose_smoke_test;"
 
-      - name: Verify restart
+      - name: Verify persistence across container recreation
         run: |
-          docker compose -f "$COMPOSE_FILE" restart opentenbase
+          docker compose -f "$COMPOSE_FILE" down
+          docker compose -f "$COMPOSE_FILE" up -d
           for attempt in $(seq 1 120); do
             container_id="$(docker compose -f "$COMPOSE_FILE" ps -q opentenbase)"
             status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container_id" 2>/dev/null || echo missing)"
