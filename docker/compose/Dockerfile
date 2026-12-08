@@ -55,6 +55,8 @@ RUN set -eux; \
     cd /tmp/opentenbase-rpm; \
     rpm2cpio /tmp/opentenbase.rpm | cpio -idm; \
     cp -a /tmp/opentenbase-rpm/usr/local/install/opentenbase /opt/opentenbase; \
+    ln -sfn libpq.so.5.10 /opt/opentenbase/lib/libpq.so; \
+    ln -sfn libpq.so.5.10 /opt/opentenbase/lib/libpq.so.5; \
     tar -C /opt/opentenbase -zcf "/opt/opentenbase-${OPENTENBASE_VERSION}-i.x86_64.tar.gz" .; \
     rm -rf /tmp/opentenbase.rpm /tmp/opentenbase-rpm
 
