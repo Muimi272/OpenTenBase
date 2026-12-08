@@ -65,6 +65,7 @@ RUN set -eux; \
     rm -rf /tmp/opentenbase.rpm /tmp/opentenbase-rpm
 
 COPY entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY scp-wrapper.sh /usr/local/bin/scp
 RUN printf '%s\n' \
         '#!/bin/sh' \
         'export LD_LIBRARY_PATH="/opt/opentenbase/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"' \
@@ -80,11 +81,6 @@ RUN printf '%s\n' \
         'unset LD_LIBRARY_PATH' \
         'exec /usr/bin/ssh "$@"' \
         > /usr/local/bin/ssh \
-    && printf '%s\n' \
-        '#!/bin/sh' \
-        'unset LD_LIBRARY_PATH' \
-        'exec /usr/bin/scp "$@"' \
-        > /usr/local/bin/scp \
     && chmod 0755 \
         /usr/local/bin/docker-entrypoint.sh \
         /usr/local/bin/psql \
@@ -97,6 +93,8 @@ WORKDIR /data/opentenbase
 EXPOSE 11000
 
 HEALTHCHECK --interval=10s --timeout=5s --start-period=300s --retries=30 \
-    CMD pg_isready -h 127.0.0.1 -p 11000 -U opentenbase -d postgres || exit 1
+    CMD test -f /data/opentenbase/run/.initialized \
+        && pg_isready -h 127.0.0.1 -p 11000 -U opentenbase -d postgres \
+        || exit 1
 
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
