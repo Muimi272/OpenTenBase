@@ -129,6 +129,30 @@ EOF
     chown opentenbase:opentenbase "${OTB_HOME}/config.ini" "${OTB_HOME}/postgres.conf"
 }
 
+sanitize_v50_centralized_gucs() {
+    local config_file="${OTB_DATA_HOME}/postgresql.conf.user"
+
+    if [[ ! -f "${config_file}" ]]; then
+        return 1
+    fi
+
+    if ! grep -Eq '^[[:space:]]*(set_global_snapshot|use_local_sequence)[[:space:]]*=' "${config_file}"; then
+        return 1
+    fi
+
+    log "Removing centralized GUCs unsupported by the v5.0 binaries"
+    sed -i \
+        -e '/^[[:space:]]*set_global_snapshot[[:space:]]*=/d' \
+        -e '/^[[:space:]]*use_local_sequence[[:space:]]*=/d' \
+        "${config_file}"
+    chown opentenbase:opentenbase "${config_file}"
+}
+
+mark_initialized() {
+    touch "${OTB_INITIALIZED_MARKER}"
+    chown opentenbase:opentenbase "${OTB_INITIALIZED_MARKER}"
+}
+
 install_cluster() {
     local install_status=0
 
@@ -137,10 +161,9 @@ install_cluster() {
         return
     fi
 
-    if [[ -f "${OTB_DATA_HOME}/PG_VERSION" ]]; then
-        log "Completed data directory found, recording initialization marker"
-        touch "${OTB_INITIALIZED_MARKER}"
-        chown opentenbase:opentenbase "${OTB_INITIALIZED_MARKER}"
+    if [[ -f "${OTB_DATA_HOME}/PG_VERSION" && -x "${OTB_INSTALL_HOME}/bin/pg_ctl" ]]; then
+        log "Existing initialized data directory found without marker"
+        sanitize_v50_centralized_gucs || true
         return
     fi
 
@@ -151,6 +174,13 @@ install_cluster() {
         "cd '${OTB_HOME}' && env LD_LIBRARY_PATH='${OTB_LD_LIBRARY_PATH}' /opt/opentenbase/bin/opentenbase_ctl install -c '${OTB_HOME}/config.ini'" \
         2>&1 | tee "${OTB_INSTALL_LOG}" || install_status=$?
 
+    if [[ "${install_status}" -ne 0 && -f "${OTB_DATA_HOME}/PG_VERSION" && -x "${OTB_INSTALL_HOME}/bin/pg_ctl" ]]; then
+        if sanitize_v50_centralized_gucs; then
+            log "Continuing with the known v5.0 centralized compatibility fix"
+            return
+        fi
+    fi
+
     if [[ "${install_status}" -ne 0 || ! -f "${OTB_DATA_HOME}/PG_VERSION" || ! -x "${OTB_INSTALL_HOME}/bin/pg_ctl" ]]; then
         log "Cluster installation failed (exit code ${install_status})"
         tail -n 100 "${OTB_INSTALL_LOG}" 2>/dev/null || true
@@ -160,8 +190,6 @@ install_cluster() {
         exit 1
     fi
 
-    touch "${OTB_INITIALIZED_MARKER}"
-    chown opentenbase:opentenbase "${OTB_INITIALIZED_MARKER}"
     log "Cluster installation completed"
 }
 
@@ -182,6 +210,7 @@ wait_for_database() {
     for attempt in $(seq 1 90); do
         if otb_exec /opt/opentenbase/bin/pg_isready -q -h 127.0.0.1 -p "${OTB_PORT}" -U opentenbase -d postgres; then
             log "OpenTenBase is ready on port ${OTB_PORT}"
+            mark_initialized
             return
         fi
         sleep 2
