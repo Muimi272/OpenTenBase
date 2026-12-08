@@ -75,7 +75,22 @@ RUN printf '%s\n' \
         'export LD_LIBRARY_PATH="/opt/opentenbase/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"' \
         'exec /opt/opentenbase/bin/pg_isready "$@"' \
         > /usr/local/bin/pg_isready \
-    && chmod 0755 /usr/local/bin/docker-entrypoint.sh /usr/local/bin/psql /usr/local/bin/pg_isready
+    && printf '%s\n' \
+        '#!/bin/sh' \
+        'unset LD_LIBRARY_PATH' \
+        'exec /usr/bin/ssh "$@"' \
+        > /usr/local/bin/ssh \
+    && printf '%s\n' \
+        '#!/bin/sh' \
+        'unset LD_LIBRARY_PATH' \
+        'exec /usr/bin/scp "$@"' \
+        > /usr/local/bin/scp \
+    && chmod 0755 \
+        /usr/local/bin/docker-entrypoint.sh \
+        /usr/local/bin/psql \
+        /usr/local/bin/pg_isready \
+        /usr/local/bin/ssh \
+        /usr/local/bin/scp
 
 WORKDIR /data/opentenbase
 
