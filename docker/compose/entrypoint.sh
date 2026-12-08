@@ -87,7 +87,7 @@ verify_scp() {
 
     log "Verifying SCP without OpenTenBase libraries"
     if ! su opentenbase -s /bin/bash -c \
-        "cd '${OTB_HOME}' && sshpass -p ${password_q} scp -vv -o StrictHostKeyChecking=no -P 22 '${probe}' opentenbase@127.0.0.1:'${remote}'"; then
+        "cd '${OTB_HOME}' && sshpass -p ${password_q} scp -o StrictHostKeyChecking=no -P 22 '${probe}' opentenbase@127.0.0.1:'${remote}'"; then
         log "SCP verification failed without OpenTenBase libraries"
         exit 1
     fi
@@ -95,7 +95,7 @@ verify_scp() {
     rm -f "${remote}"
     log "Verifying SCP with OpenTenBase libraries"
     if ! su opentenbase -s /bin/bash -c \
-        "cd '${OTB_HOME}' && env LD_LIBRARY_PATH='${OTB_LD_LIBRARY_PATH}' sshpass -p ${password_q} scp -vv -o StrictHostKeyChecking=no -P 22 '${probe}' opentenbase@127.0.0.1:'${remote}'"; then
+        "cd '${OTB_HOME}' && env LD_LIBRARY_PATH='${OTB_LD_LIBRARY_PATH}' sshpass -p ${password_q} scp -o StrictHostKeyChecking=no -P 22 '${probe}' opentenbase@127.0.0.1:'${remote}'"; then
         log "SCP verification failed with OpenTenBase libraries"
         exit 1
     fi
@@ -154,6 +154,7 @@ install_cluster() {
     if [[ "${install_status}" -ne 0 || ! -f "${OTB_DATA_HOME}/PG_VERSION" || ! -x "${OTB_INSTALL_HOME}/bin/pg_ctl" ]]; then
         log "Cluster installation failed (exit code ${install_status})"
         tail -n 100 "${OTB_INSTALL_LOG}" 2>/dev/null || true
+        tail -n 100 "${OTB_DATA_HOME}/pg_ctl_start.log" 2>/dev/null || true
         find "${OTB_DATA_HOME}/pg_log" -type f -name '*.csv' -print -exec tail -n 40 {} \; 2>/dev/null || true
         rm -rf "${OTB_INSTALL_HOME}" "${OTB_HOME}/run/instance/${OTB_INSTANCE_NAME}"
         exit 1
