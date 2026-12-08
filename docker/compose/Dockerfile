@@ -35,7 +35,8 @@ RUN dnf install -y \
     && dnf clean all \
     && rm -rf /var/cache/dnf
 
-RUN useradd -m -d /data/opentenbase -s /bin/bash opentenbase \
+RUN mkdir -p /data \
+    && useradd -m -d /data/opentenbase -s /bin/bash opentenbase \
     && echo 'opentenbase:opentenbase' | chpasswd \
     && echo 'opentenbase ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/opentenbase \
     && chmod 0440 /etc/sudoers.d/opentenbase \
