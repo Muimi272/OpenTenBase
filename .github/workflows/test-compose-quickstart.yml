@@ -1,6 +1,9 @@
 name: test-compose-quickstart
 
 on:
+  push:
+    branches:
+      - test/issue-560-compose-smoke
   workflow_dispatch:
 
 jobs:
