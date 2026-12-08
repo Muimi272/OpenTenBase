@@ -11,10 +11,14 @@ OTB_INSTALL_HOME="${OTB_HOME}/install/opentenbase/${OTB_VERSION}"
 OTB_DATA_HOME="${OTB_HOME}/run/instance/${OTB_INSTANCE_NAME}/dn0001/data"
 
 export PATH="/opt/opentenbase/bin:${PATH}"
-export LD_LIBRARY_PATH="/opt/opentenbase/lib:${LD_LIBRARY_PATH:-}"
+OTB_LD_LIBRARY_PATH=/opt/opentenbase/lib
 
 log() {
     printf '[OpenTenBase] %s\n' "$*"
+}
+
+otb_exec() {
+    env LD_LIBRARY_PATH="${OTB_LD_LIBRARY_PATH}" "$@"
 }
 
 require_package() {
@@ -84,7 +88,7 @@ install_cluster() {
     log "Initializing the centralized cluster (this only happens on first start)"
     rm -rf "${OTB_HOME}/install/opentenbase/${OTB_VERSION}"
     su opentenbase -s /bin/bash -c \
-        "cd '${OTB_HOME}' && /opt/opentenbase/bin/opentenbase_ctl install -c '${OTB_HOME}/config.ini'"
+        "cd '${OTB_HOME}' && env LD_LIBRARY_PATH='${OTB_LD_LIBRARY_PATH}' /opt/opentenbase/bin/opentenbase_ctl install -c '${OTB_HOME}/config.ini'"
 
     if [[ ! -x "${OTB_INSTALL_HOME}/bin/pg_ctl" ]]; then
         log "Cluster installation did not produce ${OTB_INSTALL_HOME}/bin/pg_ctl"
@@ -93,21 +97,21 @@ install_cluster() {
 }
 
 start_cluster() {
-    if "${OTB_INSTALL_HOME}/bin/pg_isready" -q -h 127.0.0.1 -p "${OTB_PORT}" -U opentenbase -d postgres; then
+    if otb_exec /opt/opentenbase/bin/pg_isready -q -h 127.0.0.1 -p "${OTB_PORT}" -U opentenbase -d postgres; then
         log "OpenTenBase is already running"
         return
     fi
 
     log "Starting OpenTenBase"
     su opentenbase -s /bin/bash -c \
-        "cd '${OTB_HOME}' && '${OTB_INSTALL_HOME}/bin/opentenbase_ctl' start -c '${OTB_HOME}/config.ini'"
+        "cd '${OTB_HOME}' && env LD_LIBRARY_PATH='${OTB_INSTALL_HOME}/lib' '${OTB_INSTALL_HOME}/bin/opentenbase_ctl' start -c '${OTB_HOME}/config.ini'"
 }
 
 wait_for_database() {
     local attempt
 
     for attempt in $(seq 1 90); do
-        if "${OTB_INSTALL_HOME}/bin/pg_isready" -q -h 127.0.0.1 -p "${OTB_PORT}" -U opentenbase -d postgres; then
+        if otb_exec /opt/opentenbase/bin/pg_isready -q -h 127.0.0.1 -p "${OTB_PORT}" -U opentenbase -d postgres; then
             log "OpenTenBase is ready on port ${OTB_PORT}"
             return
         fi
@@ -123,11 +127,11 @@ wait_for_database() {
 ensure_demo_database() {
     local exists
 
-    exists="$("${OTB_INSTALL_HOME}/bin/psql" -X -h 127.0.0.1 -p "${OTB_PORT}" -U opentenbase -d postgres \
+    exists="$(otb_exec /opt/opentenbase/bin/psql -X -h 127.0.0.1 -p "${OTB_PORT}" -U opentenbase -d postgres \
         -tAc "SELECT 1 FROM pg_database WHERE datname = 'demo'")"
     if [[ "${exists}" != "1" ]]; then
         log "Creating demo database"
-        "${OTB_INSTALL_HOME}/bin/psql" -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "${OTB_PORT}" \
+        otb_exec /opt/opentenbase/bin/psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "${OTB_PORT}" \
             -U opentenbase -d postgres -c "CREATE DATABASE demo"
     fi
 }
@@ -146,7 +150,7 @@ run_init_scripts() {
     scripts=(/docker-entrypoint-initdb.d/*.sql)
     for script in "${scripts[@]}"; do
         log "Applying ${script}"
-        "${OTB_INSTALL_HOME}/bin/psql" -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "${OTB_PORT}" \
+        otb_exec /opt/opentenbase/bin/psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "${OTB_PORT}" \
             -U opentenbase -d demo -f "${script}"
     done
 
@@ -158,7 +162,7 @@ shutdown() {
     trap - TERM INT
     log "Stopping OpenTenBase"
     su opentenbase -s /bin/bash -c \
-        "'${OTB_INSTALL_HOME}/bin/opentenbase_ctl' stop -c '${OTB_HOME}/config.ini'" || true
+        "env LD_LIBRARY_PATH='${OTB_INSTALL_HOME}/lib' '${OTB_INSTALL_HOME}/bin/opentenbase_ctl' stop -c '${OTB_HOME}/config.ini'" || true
     pkill -x sshd || true
     exit 0
 }
@@ -172,7 +176,7 @@ monitor() {
 
     while true; do
         sleep 30
-        if ! "${OTB_INSTALL_HOME}/bin/pg_isready" -q -h 127.0.0.1 -p "${OTB_PORT}" -U opentenbase -d postgres; then
+        if ! otb_exec /opt/opentenbase/bin/pg_isready -q -h 127.0.0.1 -p "${OTB_PORT}" -U opentenbase -d postgres; then
             log "OpenTenBase is no longer accepting connections"
             exit 1
         fi

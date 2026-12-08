@@ -6,8 +6,7 @@ ARG OPENTENBASE_RPM_URL=https://github.com/OpenTenBase/OpenTenBase/releases/down
 ENV LANG=C \
     LC_ALL=C \
     OTB_VERSION=${OPENTENBASE_VERSION} \
-    PATH=/opt/opentenbase/bin:${PATH} \
-    LD_LIBRARY_PATH=/opt/opentenbase/lib
+    PATH=/usr/local/bin:/opt/opentenbase/bin:${PATH}
 
 RUN dnf install -y \
         ca-certificates \
@@ -60,7 +59,17 @@ RUN set -eux; \
     rm -rf /tmp/opentenbase.rpm /tmp/opentenbase-rpm
 
 COPY entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh
+RUN printf '%s\n' \
+        '#!/bin/sh' \
+        'export LD_LIBRARY_PATH="/opt/opentenbase/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"' \
+        'exec /opt/opentenbase/bin/psql "$@"' \
+        > /usr/local/bin/psql \
+    && printf '%s\n' \
+        '#!/bin/sh' \
+        'export LD_LIBRARY_PATH="/opt/opentenbase/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"' \
+        'exec /opt/opentenbase/bin/pg_isready "$@"' \
+        > /usr/local/bin/pg_isready \
+    && chmod 0755 /usr/local/bin/docker-entrypoint.sh /usr/local/bin/psql /usr/local/bin/pg_isready
 
 WORKDIR /data/opentenbase
 
