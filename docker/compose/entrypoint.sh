@@ -67,6 +67,35 @@ prepare_ssh() {
     /usr/sbin/sshd
 }
 
+verify_scp() {
+    local password_q
+    local probe="${OTB_HOME}/.scp-probe"
+    local remote="${OTB_HOME}/.scp-probe.remote"
+
+    printf -v password_q '%q' "${OTB_SSH_PASSWORD}"
+    printf 'OpenTenBase SCP probe\n' > "${probe}"
+    chown opentenbase:opentenbase "${probe}"
+    rm -f "${remote}"
+
+    log "Verifying SCP without OpenTenBase libraries"
+    if ! su opentenbase -s /bin/bash -c \
+        "cd '${OTB_HOME}' && sshpass -p ${password_q} scp -vv -o StrictHostKeyChecking=no -P 22 '${probe}' opentenbase@127.0.0.1:'${remote}'"; then
+        log "SCP verification failed without OpenTenBase libraries"
+        exit 1
+    fi
+
+    rm -f "${remote}"
+    log "Verifying SCP with OpenTenBase libraries"
+    if ! su opentenbase -s /bin/bash -c \
+        "cd '${OTB_HOME}' && env LD_LIBRARY_PATH='${OTB_LD_LIBRARY_PATH}' sshpass -p ${password_q} scp -vv -o StrictHostKeyChecking=no -P 22 '${probe}' opentenbase@127.0.0.1:'${remote}'"; then
+        log "SCP verification failed with OpenTenBase libraries"
+        exit 1
+    fi
+
+    rm -f "${probe}" "${remote}"
+    log "SCP verification completed"
+}
+
 write_config() {
     cat > "${OTB_HOME}/config.ini" <<EOF
 [instance]
@@ -218,6 +247,7 @@ require_package
 prepare_directories
 require_commands
 prepare_ssh
+verify_scp
 write_config
 install_cluster
 start_cluster
