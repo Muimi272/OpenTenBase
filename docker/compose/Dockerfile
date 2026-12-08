@@ -8,7 +8,8 @@ ENV LANG=C \
     OTB_VERSION=${OPENTENBASE_VERSION} \
     PATH=/usr/local/bin:/opt/opentenbase/bin:${PATH}
 
-RUN dnf install -y \
+RUN dnf install -y epel-release \
+    && dnf install -y \
         ca-certificates \
         cpio \
         curl \
@@ -20,6 +21,8 @@ RUN dnf install -y \
         less \
         libgcc \
         libstdc++ \
+        net-tools \
+        openssh-clients \
         openssh-server \
         passwd \
         procps-ng \
@@ -27,6 +30,7 @@ RUN dnf install -y \
         readline \
         rpm \
         shadow-utils \
+        sshpass \
         sudo \
         tar \
         tzdata \

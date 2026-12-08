@@ -9,6 +9,8 @@ OTB_SSH_PASSWORD="${OTB_SSH_PASSWORD:-opentenbase}"
 OTB_PACKAGE="/opt/opentenbase-${OTB_VERSION}-i.x86_64.tar.gz"
 OTB_INSTALL_HOME="${OTB_HOME}/install/opentenbase/${OTB_VERSION}"
 OTB_DATA_HOME="${OTB_HOME}/run/instance/${OTB_INSTANCE_NAME}/dn0001/data"
+OTB_INITIALIZED_MARKER="${OTB_HOME}/run/.initialized"
+OTB_INSTALL_LOG="${OTB_HOME}/run/install.log"
 
 export PATH="/opt/opentenbase/bin:${PATH}"
 OTB_LD_LIBRARY_PATH=/opt/opentenbase/lib
@@ -26,6 +28,17 @@ require_package() {
         log "Package not found: ${OTB_PACKAGE}"
         exit 1
     fi
+}
+
+require_commands() {
+    local tool
+
+    for tool in ss ssh scp sshpass; do
+        if ! command -v "${tool}" >/dev/null 2>&1; then
+            log "Required command not found: ${tool}"
+            exit 1
+        fi
+    done
 }
 
 prepare_directories() {
@@ -80,20 +93,38 @@ EOF
 }
 
 install_cluster() {
-    if [[ -f "${OTB_DATA_HOME}/PG_VERSION" ]]; then
+    local install_status=0
+
+    if [[ -f "${OTB_INITIALIZED_MARKER}" && -f "${OTB_DATA_HOME}/PG_VERSION" ]]; then
         log "Existing cluster found, skipping installation"
         return
     fi
 
+    if [[ -f "${OTB_DATA_HOME}/PG_VERSION" ]]; then
+        log "Completed data directory found, recording initialization marker"
+        touch "${OTB_INITIALIZED_MARKER}"
+        chown opentenbase:opentenbase "${OTB_INITIALIZED_MARKER}"
+        return
+    fi
+
+    rm -f "${OTB_INITIALIZED_MARKER}"
     log "Initializing the centralized cluster (this only happens on first start)"
     rm -rf "${OTB_HOME}/install/opentenbase/${OTB_VERSION}"
-    su opentenbase -s /bin/bash -c \
-        "cd '${OTB_HOME}' && env LD_LIBRARY_PATH='${OTB_LD_LIBRARY_PATH}' /opt/opentenbase/bin/opentenbase_ctl install -c '${OTB_HOME}/config.ini'"
+    timeout 10m su opentenbase -s /bin/bash -c \
+        "cd '${OTB_HOME}' && env LD_LIBRARY_PATH='${OTB_LD_LIBRARY_PATH}' /opt/opentenbase/bin/opentenbase_ctl install -c '${OTB_HOME}/config.ini'" \
+        2>&1 | tee "${OTB_INSTALL_LOG}" || install_status=$?
 
-    if [[ ! -x "${OTB_INSTALL_HOME}/bin/pg_ctl" ]]; then
-        log "Cluster installation did not produce ${OTB_INSTALL_HOME}/bin/pg_ctl"
+    if [[ "${install_status}" -ne 0 || ! -f "${OTB_DATA_HOME}/PG_VERSION" || ! -x "${OTB_INSTALL_HOME}/bin/pg_ctl" ]]; then
+        log "Cluster installation failed (exit code ${install_status})"
+        tail -n 100 "${OTB_INSTALL_LOG}" 2>/dev/null || true
+        find "${OTB_DATA_HOME}/pg_log" -type f -name '*.csv' -print -exec tail -n 40 {} \; 2>/dev/null || true
+        rm -rf "${OTB_INSTALL_HOME}" "${OTB_HOME}/run/instance/${OTB_INSTANCE_NAME}"
         exit 1
     fi
+
+    touch "${OTB_INITIALIZED_MARKER}"
+    chown opentenbase:opentenbase "${OTB_INITIALIZED_MARKER}"
+    log "Cluster installation completed"
 }
 
 start_cluster() {
@@ -185,6 +216,7 @@ monitor() {
 
 require_package
 prepare_directories
+require_commands
 prepare_ssh
 write_config
 install_cluster

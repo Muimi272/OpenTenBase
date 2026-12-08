@@ -28,13 +28,21 @@ jobs:
           for attempt in $(seq 1 120); do
             container_id="$(docker compose -f "$COMPOSE_FILE" ps -q opentenbase)"
             status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container_id" 2>/dev/null || echo missing)"
+            running="$(docker inspect --format '{{.State.Running}}' "$container_id" 2>/dev/null || echo false)"
             echo "attempt ${attempt}: ${status}"
+            if [ "$running" != "true" ]; then
+              docker compose -f "$COMPOSE_FILE" logs
+              exit 1
+            fi
             if [ "$status" = "healthy" ]; then
               exit 0
             fi
             if [ "$status" = "unhealthy" ] || [ "$status" = "missing" ]; then
               docker compose -f "$COMPOSE_FILE" logs
               exit 1
+            fi
+            if [ $((attempt % 12)) -eq 0 ]; then
+              docker compose -f "$COMPOSE_FILE" logs --tail=50
             fi
             sleep 5
           done
