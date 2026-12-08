@@ -1,0 +1,77 @@
+name: test-compose-quickstart
+
+on:
+  workflow_dispatch:
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      COMPOSE_FILE: docker/compose/docker-compose.yml
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate scripts and Compose file
+        run: |
+          bash -n docker/compose/entrypoint.sh
+          docker compose -f "$COMPOSE_FILE" config
+
+      - name: Build and start
+        run: docker compose -f "$COMPOSE_FILE" up -d --build
+
+      - name: Wait until healthy
+        run: |
+          for attempt in $(seq 1 120); do
+            container_id="$(docker compose -f "$COMPOSE_FILE" ps -q opentenbase)"
+            status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container_id" 2>/dev/null || echo missing)"
+            echo "attempt ${attempt}: ${status}"
+            if [ "$status" = "healthy" ]; then
+              exit 0
+            fi
+            if [ "$status" = "unhealthy" ] || [ "$status" = "missing" ]; then
+              docker compose -f "$COMPOSE_FILE" logs
+              exit 1
+            fi
+            sleep 5
+          done
+          docker compose -f "$COMPOSE_FILE" logs
+          exit 1
+
+      - name: Verify SQL and host port
+        run: |
+          timeout 5 bash -c '</dev/tcp/127.0.0.1/11000'
+          docker compose -f "$COMPOSE_FILE" exec -T opentenbase \
+            psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 11000 -U opentenbase -d demo \
+            -c "SELECT version();" \
+            -c "SELECT * FROM quickstart_items ORDER BY id;" \
+            -c "CREATE TABLE compose_smoke_test (id integer PRIMARY KEY, value text);" \
+            -c "INSERT INTO compose_smoke_test VALUES (1, 'ok');" \
+            -c "SELECT * FROM compose_smoke_test;" \
+            -c "DROP TABLE compose_smoke_test;"
+
+      - name: Verify restart
+        run: |
+          docker compose -f "$COMPOSE_FILE" restart opentenbase
+          for attempt in $(seq 1 120); do
+            container_id="$(docker compose -f "$COMPOSE_FILE" ps -q opentenbase)"
+            status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container_id" 2>/dev/null || echo missing)"
+            echo "restart attempt ${attempt}: ${status}"
+            if [ "$status" = "healthy" ]; then
+              docker compose -f "$COMPOSE_FILE" exec -T opentenbase \
+                psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 11000 -U opentenbase -d demo \
+                -c "SELECT * FROM quickstart_items ORDER BY id;"
+              exit 0
+            fi
+            if [ "$status" = "unhealthy" ] || [ "$status" = "missing" ]; then
+              docker compose -f "$COMPOSE_FILE" logs
+              exit 1
+            fi
+            sleep 5
+          done
+          docker compose -f "$COMPOSE_FILE" logs
+          exit 1
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose -f "$COMPOSE_FILE" logs
